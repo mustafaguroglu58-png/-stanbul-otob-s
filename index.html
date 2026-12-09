@@ -1,0 +1,92 @@
+<!doctype html><html lang="tr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>İstanbul Otobüs Rota</title>
+<style>
+body{font-family:system-ui,sans-serif;margin:0;background:#f4f5f7;color:#1c1c1e}
+header{background:#c8102e;color:#fff;padding:14px 16px;font-size:18px;font-weight:600}
+main{max-width:640px;margin:auto;padding:12px}
+.box{position:relative;margin-bottom:10px}
+input{width:100%;box-sizing:border-box;padding:12px;font-size:16px;border:1px solid #ccc;border-radius:10px}
+.sug{position:absolute;left:0;right:0;background:#fff;border:1px solid #ccc;border-radius:10px;z-index:5;max-height:220px;overflow:auto}
+.sug div{padding:10px 12px;border-bottom:1px solid #eee}
+button{padding:12px 16px;font-size:16px;border:0;border-radius:10px;background:#c8102e;color:#fff;margin-right:6px}
+button.g{background:#555}
+.leg{background:#fff;border-radius:10px;padding:12px;margin:8px 0;border-left:5px solid #c8102e}
+.walk{border-left-color:#999}.s{color:#666;font-size:13px}
+b.l{background:#c8102e;color:#fff;border-radius:6px;padding:2px 8px}
+</style></head><body><header>🚌 İstanbul Otobüs Rota</header><main>
+<div class="box"><input id="a" placeholder="Nereden? (durak adı)" autocomplete="off"><div class="sug" id="sa"></div></div>
+<div class="box"><input id="b" placeholder="Nereye? (durak adı)" autocomplete="off"><div class="sug" id="sb"></div></div>
+<div class="box"><input id="t" type="time"></div>
+<button id="go">Rota bul</button><button class="g" id="loc">📍 Konumum</button>
+<div id="st" class="s" style="margin:8px 0">Veri yükleniyor…</div><div id="out"></div></main>
+<script>
+let S=[],V=[],byStop=[],names={},nameList=[],vOf,N=0,sel={a:null,b:null},here=null,nb={};
+const $=id=>document.getElementById(id);
+const fmt=t=>{t=Math.round(t);return String(Math.floor(t/60)%24).padStart(2,"0")+":"+String(t%60).padStart(2,"0")};
+const nowMin=()=>{const d=new Date();return d.getHours()*60+d.getMinutes()};
+$("t").value=fmt(nowMin());
+fetch("data.json").then(r=>r.json()).then(d=>{
+ Object.keys(d.stops).forEach((c,i)=>{const s=d.stops[c];S.push({c,n:s[0],la:s[1],lo:s[2]});(names[s[0]]=names[s[0]]||[]).push(i);byStop.push([])});
+ let base=S.length;
+ const idx={};S.forEach((s,i)=>idx[s.c]=i);
+ d.lines.forEach(L=>{const [code,name,dirs,times,seg]=L;for(const dir in dirs){
+  const st=dirs[dir].filter(c=>c in idx).map(c=>idx[c]);if(st.length<2)continue;
+  const v={code,name,dir,st,times,seg,base};base+=st.length;V.push(v);
+  st.forEach((s,i)=>byStop[s].push([V.length-1,i]));}});
+ N=base;vOf=new Int32Array(N-S.length);
+ V.forEach((v,k)=>vOf.fill(k,v.base-S.length,v.base-S.length+v.st.length));
+ nameList=Object.keys(names).sort((x,y)=>x.localeCompare(y,"tr"));
+ $("st").textContent=V.length+" hat yönü, "+S.length+" durak yüklendi (veri tarihi "+d.tarih+")";
+});
+function sug(inp,box,key){inp.oninput=()=>{sel[key]=null;if(key=="a")here=null;
+ const q=inp.value.toLocaleLowerCase("tr");box.innerHTML="";if(q.length<2)return;
+ nameList.filter(n=>n.toLocaleLowerCase("tr").includes(q)).slice(0,8).forEach(n=>{
+  const d=document.createElement("div");d.textContent=n;d.onclick=()=>{inp.value=n;sel[key]=n;box.innerHTML=""};box.appendChild(d)})}}
+sug($("a"),$("sa"),"a");sug($("b"),$("sb"),"b");
+const dm=(a,b)=>Math.hypot((a.la-b.la)*111000,(a.lo-b.lo)*84000);
+function nbrs(u){if(nb[u])return nb[u];const r=[];
+ for(let j=0;j<S.length;j++){if(j!=u&&Math.abs(S[j].la-S[u].la)<.003&&Math.abs(S[j].lo-S[u].lo)<.004){const d=dm(S[u],S[j]);if(d<250)r.push([j,d/80+1])}}
+ return nb[u]=r}
+const dayType=()=>{const g=new Date().getDay();return g==0?"P":g==6?"C":"I"};
+function nextDep(v,i,t){let L=(v.times[dayType()]||{})[v.dir];
+ if(!L||!L.length){if(!v.est){v.est=[];for(let m=360;m<1440;m+=15)v.est.push(m)}L=v.est}
+ const off=i*v.seg,need=t-off;let lo=0,hi=L.length;
+ while(lo<hi){const m=(lo+hi)>>1;if(L[m]<need)lo=m+1;else hi=m}
+ return (lo<L.length?L[lo]:L[0]+1440)+off}
+class Heap{constructor(){this.a=[];this.n=0}push(t,x){const a=this.a;let i=this.n++;a[i]=[t,x];while(i>0){const p=(i-1)>>1;if(a[p][0]<=a[i][0])break;[a[p],a[i]]=[a[i],a[p]];i=p}}
+pop(){const a=this.a,r=a[0],l=a[--this.n];if(this.n>0){a[0]=l;let i=0;for(;;){let c=2*i+1;if(c>=this.n)break;if(c+1<this.n&&a[c+1][0]<a[c][0])c++;if(a[i][0]<=a[c][0])break;[a[i],a[c]]=[a[c],a[i]];i=c}}return r}}
+function route(srcs,dsts,t0){
+ const dist=new Float64Array(N).fill(Infinity),prev=new Int32Array(N).fill(-1),h=new Heap(),ss=new Set(srcs.map(x=>x[0]));
+ const relax=(n,t,p)=>{if(t<dist[n]){dist[n]=t;prev[n]=p;h.push(t,n)}};
+ srcs.forEach(([s,w])=>{dist[s]=t0+w;h.push(t0+w,s)});
+ while(h.n){const [t,u]=h.pop();if(t>dist[u])continue;if(t>t0+300)break;
+  if(u<S.length){if(dsts.has(u))return build(u,prev,dist);
+   nbrs(u).forEach(([j,w])=>relax(j,t+w,u));
+   const pen=(ss.has(u)&&prev[u]<0)?0:3;
+   byStop[u].forEach(([vi,i])=>{const v=V[vi];relax(v.base+i,nextDep(v,i,t+pen),u)})}
+  else{const v=V[vOf[u-S.length]],i=u-v.base;relax(v.st[i],t,u);if(i+1<v.st.length)relax(u+1,t+v.seg,u)}}
+ return null}
+function build(end,prev,dist){const p=[];for(let n=end;n>=0;n=prev[n])p.push(n);p.reverse();
+ const out=[];let k=0;
+ while(k<p.length-1){const n=p[k];
+  if(p[k+1]<S.length){out.push({walk:1,from:S[n].n,to:S[p[k+1]].n,t:dist[p[k+1]]});k++}
+  else{const b=p[k+1],v=V[vOf[b-S.length]];let m=k+1;while(m+1<p.length&&p[m+1]>=S.length)m++;
+   const cnt=p[m]-b;out.push({v,from:S[n].n,to:S[p[m+1]].n,t0:dist[b],t1:dist[p[m+1]],cnt});k=m+1}}
+ return {legs:out,arr:dist[end]}}
+$("loc").onclick=()=>navigator.geolocation.getCurrentPosition(pos=>{
+ here={la:pos.coords.latitude,lo:pos.coords.longitude};sel.a="__here";$("a").value="📍 Konumum";$("st").textContent="Konum alındı"},
+ e=>$("st").textContent="Konum alınamadı: "+e.message);
+$("go").onclick=()=>{
+ if(!V.length)return;let srcs=[];
+ if(sel.a=="__here"&&here){S.forEach((s,i)=>{const d=dm(here,s);if(d<500)srcs.push([i,d/80])})}
+ else if(sel.a)srcs=names[sel.a].map(i=>[i,0]);
+ if(!srcs.length||!sel.b){$("out").innerHTML="<p>Listeden bir başlangıç ve varış durağı seç.</p>";return}
+ const [hh,mm]=$("t").value.split(":").map(Number);
+ const r=route(srcs,new Set(names[sel.b]),hh*60+mm);
+ if(!r){$("out").innerHTML="<p>Bu saatte otobüsle rota bulunamadı.</p>";return}
+ $("out").innerHTML="<p><b>Varış: "+fmt(r.arr)+"</b> (yaklaşık "+Math.round(r.arr-(hh*60+mm))+" dk)</p>"+r.legs.map(l=>l.walk?
+  `<div class="leg walk">🚶 ${l.from} → ${l.to} <span class="s">${fmt(l.t)}</span></div>`:
+  `<div class="leg"><b class="l">${l.v.code}</b> ${l.v.name}<br>${fmt(l.t0)} ${l.from}<br>↓ ${l.cnt} durak<br>${fmt(l.t1)} ${l.to}</div>`).join("")+
+  '<p class="s">Saatler planlanan ilk-durak sefer saatlerinden ve ortalama durak arası süreden tahmin edilir; gerçek zamanlı değildir.</p>'}
+</script></body></html>
